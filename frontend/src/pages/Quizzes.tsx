@@ -1,65 +1,370 @@
 import { useEffect, useState } from "react";
 import { api, post } from "../lib/api";
 
-type Quiz = { slug: string; title: string; questions: number; attempts: number; best_score: number };
-type Question = { id: number; question: string; options: string[] };
-type QuizData = { slug: string; title: string; questions: Question[] };
-type Result = { attempt_id: number; score: number; total: number; percent: number; results: { id: number; correct: boolean; correct_option: number; explanation: string }[] };
+type Quiz = {
+  slug: string;
+  title: string;
+  questions: number;
+  total_sets: number;
+  attempts: number;
+  best_score: number;
+};
+
+type Question = {
+  id: number;
+  question: string;
+  options: string[];
+};
+
+type QuizData = {
+  slug: string;
+  title: string;
+  set_number: number;
+  total_sets: number;
+  difficulty: string;
+  questions: Question[];
+};
+
+type Result = {
+  attempt_id: number;
+  score: number;
+  total: number;
+  percent: number;
+  set_number: number;
+  difficulty: string;
+  recommended_difficulty: string;
+  next_set: number | null;
+  feedback: string;
+  results: {
+    id: number;
+    correct: boolean;
+    correct_option: number;
+    explanation: string;
+  }[];
+};
+
+type HistoryItem = {
+  id: number;
+  score: number;
+  total: number;
+  percent: number;
+  set_number: number;
+  difficulty: string;
+  completed_at: string;
+};
 
 export default function Quizzes() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [active, setActive] = useState<QuizData | null>(null);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [result, setResult] = useState<Result | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const refresh = () => api<Quiz[]>("/api/quizzes").then(setQuizzes).catch((e: Error) => setError(e.message));
-  useEffect(() => { void refresh(); }, []);
+  async function refresh() {
+    try {
+      const data = await api<Quiz[]>("/api/quizzes");
+      setQuizzes(data);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message || "Unable to load quizzes.");
+    }
+  }
 
-  async function start(slug: string) {
-    setLoading(true); setError(""); setResult(null); setAnswers({});
-    try { setActive(await api<QuizData>(`/api/quizzes/${slug}`)); }
-    catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function loadHistory(slug: string) {
+    try {
+      const data = await api<HistoryItem[]>(`/api/quizzes/history/${slug}`);
+      setHistory(data);
+    } catch {
+      setHistory([]);
+    }
+  }
+
+  async function start(slug: string, setNumber = 1) {
+    setLoading(true);
+    setError("");
+    setNotice("");
+    setResult(null);
+    setAnswers({});
+    try {
+      const data = await api<QuizData>(
+        `/api/quizzes/${slug}?set_number=${setNumber}`
+      );
+      setActive(data);
+      await loadHistory(slug);
+    } catch (e) {
+      setError((e as Error).message || "Could not start this quiz.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function submit() {
-    if (!active || Object.keys(answers).length !== active.questions.length) return;
-    setLoading(true); setError("");
+    if (!active || Object.keys(answers).length !== active.questions.length) {
+      setError("Please answer every question before submitting.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
     try {
-      const data = await post<Result>(`/api/quizzes/${active.slug}/submit`, { answers });
-      setResult(data); await refresh();
-    } catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
+      const data = await post<Result>(
+        `/api/quizzes/${active.slug}/submit`,
+        {
+          answers,
+          set_number: active.set_number
+        }
+      );
+      setResult(data);
+      await refresh();
+      await loadHistory(active.slug);
+    } catch (e) {
+      setError((e as Error).message || "Submission failed. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  return <div className="space-y-6 arshab-page quizzes-page">
-    <div><h1 className="text-2xl font-bold">Knowledge Quizzes</h1><p className="mt-1 text-sm text-slate-500">Test what you learn. Review every answer and improve with each attempt.</p></div>
-    {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-    {!active && <div className="grid gap-4 sm:grid-cols-2">
-      {quizzes.map(q => <article key={q.slug} className="card quiz-card space-y-3">
-        <div className="text-xs font-semibold uppercase tracking-wide text-indigo-600">Knowledge check</div>
-        <h2 className="text-lg font-semibold">{q.title}</h2>
-        <p className="text-sm text-slate-500">{q.questions} questions · {q.attempts} attempts · Best score {q.best_score}/{q.questions}</p>
-        <button disabled={loading} onClick={() => void start(q.slug)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Start quiz</button>
-      </article>)}
-    </div>}
-    {active && <section className="card quiz-active space-y-6">
-      <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">{active.title}</h2><button className="text-sm text-indigo-600" onClick={() => {setActive(null);setResult(null);void refresh();}}>Back to quizzes</button></div>
-      {!result ? <>
-        {active.questions.map((q, i) => <fieldset key={q.id} className="space-y-3 border-b border-slate-200 pb-5 dark:border-slate-700">
-          <legend className="font-semibold">{i+1}. {q.question}</legend>
-          <div className="grid gap-2 sm:grid-cols-2">{q.options.map((option, index) => <label key={index} className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm ${answers[q.id] === index ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950" : "border-slate-200 dark:border-slate-700"}`}>
-            <input type="radio" name={`q-${q.id}`} checked={answers[q.id] === index} onChange={() => setAnswers(a => ({...a,[q.id]:index}))}/>{option}
-          </label>)}</div>
-        </fieldset>)}
-        <button disabled={loading || Object.keys(answers).length !== active.questions.length} onClick={() => void submit()} className="rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50">{loading ? "Submitting…" : `Submit answers (${Object.keys(answers).length}/${active.questions.length})`}</button>
-      </> : <div className="space-y-5">
-        <div className="rounded-xl bg-indigo-50 p-5 text-center dark:bg-indigo-950"><div className="text-sm text-slate-600 dark:text-slate-300">Your score</div><div className="text-4xl font-bold text-indigo-600">{result.percent}%</div><div className="mt-1 font-medium">{result.score} / {result.total} correct</div></div>
-        {result.results.map((r,i) => <div key={r.id} className="space-y-1"><p className="font-semibold">{r.correct ? "✓" : "✗"} Question {i+1} — {r.correct ? "Correct" : "Review this answer"}</p><p className="text-sm text-slate-500">Correct option: {active.questions[i].options[r.correct_option]}</p><p className="text-sm">{r.explanation}</p></div>)}
-        <button onClick={() => {setActive(null);setResult(null);void refresh();}} className="rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white">Finish</button>
-      </div>}
-    </section>}
-  </div>;
+  function nextSet() {
+    if (!active || !result?.next_set) return;
+    void start(active.slug, result.next_set);
+  }
+
+  function finish() {
+    setActive(null);
+    setResult(null);
+    setAnswers({});
+    setHistory([]);
+    setNotice("Quiz session completed. Your attempts are saved in your history.");
+    void refresh();
+  }
+
+  return (
+    <div className="space-y-6 arshab-page quizzes-page">
+      <div>
+        <h1 className="text-2xl font-bold">Adaptive Knowledge Quizzes</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Complete each set, understand your mistakes, and progress through fresh questions.
+        </p>
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
+          {error}
+          <button className="ml-3 font-semibold underline" onClick={() => setError("")}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
+          {notice}
+        </p>
+      )}
+
+      {!active && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {quizzes.map((quiz) => (
+            <article key={quiz.slug} className="card quiz-card space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
+                Adaptive learning
+              </div>
+              <h2 className="text-lg font-semibold">{quiz.title}</h2>
+              <p className="text-sm text-slate-500">
+                {quiz.total_sets} sets · {quiz.questions} questions per set
+              </p>
+              <p className="text-sm text-slate-500">
+                {quiz.attempts} attempts · Best score {quiz.best_score}/{quiz.questions}
+              </p>
+              <button
+                disabled={loading}
+                onClick={() => void start(quiz.slug)}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {loading ? "Loading..." : "Start learning"}
+              </button>
+            </article>
+          ))}
+          {!quizzes.length && !error && (
+            <p className="text-sm text-slate-500">Loading available quizzes...</p>
+          )}
+        </div>
+      )}
+
+      {active && (
+        <section className="card quiz-active space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">{active.title}</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Set {active.set_number} of {active.total_sets} · {active.difficulty} level
+              </p>
+            </div>
+            <button
+              className="text-sm text-indigo-600"
+              onClick={finish}
+              disabled={loading}
+            >
+              Exit quiz
+            </button>
+          </div>
+
+          <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+            <div
+              className="h-full rounded-full bg-indigo-600 transition-all"
+              style={{ width: `${(active.set_number / active.total_sets) * 100}%` }}
+            />
+          </div>
+
+          {!result ? (
+            <>
+              {active.questions.map((question, index) => (
+                <fieldset
+                  key={question.id}
+                  className="space-y-3 border-b border-slate-200 pb-5 dark:border-slate-700"
+                >
+                  <legend className="font-semibold">
+                    {index + 1}. {question.question}
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {question.options.map((option, optionIndex) => (
+                      <label
+                        key={optionIndex}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm ${
+                          answers[question.id] === optionIndex
+                            ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950"
+                            : "border-slate-200 dark:border-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`q-${question.id}`}
+                          checked={answers[question.id] === optionIndex}
+                          onChange={() =>
+                            setAnswers((previous) => ({
+                              ...previous,
+                              [question.id]: optionIndex
+                            }))
+                          }
+                        />
+                        {option}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-slate-500">
+                  Answered {Object.keys(answers).length}/{active.questions.length}
+                </p>
+                <button
+                  disabled={
+                    loading ||
+                    Object.keys(answers).length !== active.questions.length
+                  }
+                  onClick={() => void submit()}
+                  className="rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50"
+                >
+                  {loading ? "Checking answers..." : "Submit set"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-5">
+              <div className="rounded-xl bg-indigo-50 p-5 text-center dark:bg-indigo-950">
+                <div className="text-sm text-slate-600 dark:text-slate-300">
+                  Set {result.set_number} result
+                </div>
+                <div className="text-4xl font-bold text-indigo-600">
+                  {result.percent}%
+                </div>
+                <div className="mt-1 font-medium">
+                  {result.score}/{result.total} correct
+                </div>
+                <p className="mt-3 text-sm">{result.feedback}</p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+                <p className="font-semibold">Learning recommendation</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Your next recommended level: {result.recommended_difficulty}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  This version uses three prepared question sets. Performance is recorded to guide future adaptive recommendations.
+                </p>
+              </div>
+
+              {result.results.map((item, index) => (
+                <div key={item.id} className="space-y-1">
+                  <p className="font-semibold">
+                    {item.correct ? "✓ Correct" : "✗ Review"} — Question {index + 1}
+                  </p>
+                  <p className="text-sm text-slate-500">
+                    Correct answer: {active.questions[index].options[item.correct_option]}
+                  </p>
+                  <p className="text-sm">{item.explanation}</p>
+                </div>
+              ))}
+
+              <div className="flex flex-wrap gap-3">
+                {result.next_set ? (
+                  <button
+                    disabled={loading}
+                    onClick={nextSet}
+                    className="rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50"
+                  >
+                    {loading ? "Loading..." : `Continue to Set ${result.next_set}`}
+                  </button>
+                ) : (
+                  <button
+                    onClick={finish}
+                    className="rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white"
+                  >
+                    Complete quiz
+                  </button>
+                )}
+                <button
+                  onClick={() => void loadHistory(active.slug)}
+                  className="rounded-lg border px-5 py-2.5 text-sm font-semibold"
+                >
+                  Refresh history
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="border-t border-slate-200 pt-4 dark:border-slate-700">
+            <h3 className="mb-3 font-semibold">Your attempt history</h3>
+            {history.length ? (
+              <div className="space-y-2">
+                {history.slice(0, 8).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap justify-between gap-2 text-sm"
+                  >
+                    <span>
+                      Set {item.set_number} · {item.difficulty}
+                    </span>
+                    <span className="font-semibold">
+                      {item.score}/{item.total} ({item.percent}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">No saved attempts yet.</p>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }
