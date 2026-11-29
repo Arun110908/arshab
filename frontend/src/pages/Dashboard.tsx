@@ -46,7 +46,7 @@ export default function Dashboard() {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    api<DashboardSummary>("/api/learn/dashboard/summary").then(setData).catch((e: Error) => setError(e.message));
+    api<DashboardSummary>("/api/dashboard/summary").then(setData).catch((e: Error) => setError(e.message));
   }, []);
 
   if (error) return <div role="alert" className="dashboard-error"><strong>Oops! Dashboard couldn't load.</strong><p>{error}</p><button className="action-button" onClick={() => window.location.reload()}>Try again ↻</button></div>;
