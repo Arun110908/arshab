@@ -85,9 +85,9 @@ export default function ArshaChat() {
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-[100]">
+    <div className="fixed bottom-5 right-5 z-[100] arsha-chat-root">
       {open && (
-        <section className="mb-3 flex h-[min(620px,75vh)] w-[calc(100vw-2.5rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <section className="arsha-chat-panel mb-3 flex h-[min(620px,75vh)] w-[calc(100vw-2.5rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <header className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
             <div>
               <div className="font-semibold">Arsha</div>

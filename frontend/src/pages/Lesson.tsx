@@ -3,18 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, LessonDetail, post } from "../lib/api";
 
 function Code({ code }: { code: string }) {
-  return (
-    <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-sm text-slate-100"><code>{code}</code></pre>
-  );
+  return <pre className="lesson-code"><code>{code}</code></pre>;
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="card space-y-3">
-      <h2 className="font-semibold">{title}</h2>
-      {children}
-    </section>
-  );
+function Section({ title, icon, children }: { title: string; icon: string; children: ReactNode }) {
+  return <section className="lesson-section"><div className="lesson-section-heading"><span>{icon}</span><h2>{title}</h2></div>{children}</section>;
 }
 
 export default function Lesson() {
@@ -28,14 +21,15 @@ export default function Lesson() {
   useEffect(() => {
     setLesson(null);
     setError("");
+    setBusy(false);
     startedAt.current = Date.now();
     api<LessonDetail>(`/api/lessons/${id}`).then(setLesson).catch((e: Error) => setError(e.message));
   }, [id]);
 
-  if (error) return <p role="alert" className="text-red-600">{error}</p>;
-  if (!lesson) return <p className="text-sm text-slate-500">Loading…</p>;
-  const c = lesson.content;
+  if (error) return <div className="dashboard-error"><strong>Unable to load this lesson.</strong><p>{error}</p><button className="action-button" onClick={() => window.location.reload()}>Try again ↻</button></div>;
+  if (!lesson) return <div className="loading-card"><div className="loading-orb">✦</div><p>Preparing your lesson...</p></div>;
 
+  const c = lesson.content;
   const complete = async () => {
     setBusy(true);
     try {
@@ -44,54 +38,66 @@ export default function Lesson() {
       nav(lesson.next_lesson_id ? `/lesson/${lesson.next_lesson_id}` : `/topic/${lesson.topic_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save progress");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <article className="space-y-5">
-      <Link to={`/topic/${lesson.topic_id}`} className="text-sm text-indigo-600">← {lesson.topic_title}</Link>
-      <h1 className="text-2xl font-bold">{lesson.title}</h1>
+    <article className="lesson-page">
+      <Link to={`/topic/${lesson.topic_id}`} className="topic-back">← {lesson.topic_title}</Link>
+      <header className="lesson-hero">
+        <span className="section-kicker">ARSHAB LEARNING EXPERIENCE</span>
+        <div className="lesson-hero-icon">💡</div>
+        <h1>{lesson.title}</h1>
+        <p>Understand the concept, explore examples, and put your knowledge into practice.</p>
+        <div className="lesson-meta"><span>📖 Learning lesson</span><span>🧠 Practice included</span>{lesson.completed && <span>✅ Completed</span>}</div>
+      </header>
 
-      <Section title="Explanation"><p className="leading-relaxed">{c.explanation}</p></Section>
-      <Section title="Syntax"><Code code={c.syntax} /></Section>
+      <div className="lesson-content">
+        <Section title="Explanation" icon="📘"><p className="lesson-explanation">{c.explanation}</p></Section>
 
-      <Section title="Examples">
-        {c.examples.map((e) => (
-          <div key={e.title} className="space-y-1">
-            <div className="text-sm font-medium">{e.title}</div>
-            <Code code={e.code} />
-            <div className="text-xs text-slate-500">Output: <code className="font-mono">{e.output}</code></div>
+        <Section title="Syntax" icon="⌨️"><Code code={c.syntax} /></Section>
+
+        <Section title="Examples" icon="🧪">
+          <div className="lesson-examples">
+            {c.examples.map((e, i) => (
+              <div className="lesson-example" key={e.title}>
+                <div className="lesson-example-title"><span>EXAMPLE 0{i + 1}</span><strong>{e.title}</strong></div>
+                <Code code={e.code} />
+                <div className="lesson-output"><strong>Output</strong><code>{e.output}</code></div>
+              </div>
+            ))}
           </div>
-        ))}
-      </Section>
+        </Section>
 
-      <Section title="Practice exercises">
-        <ol className="list-decimal space-y-2 pl-5">
-          {c.exercises.map((x) => (
-            <li key={x.prompt}>
-              {x.prompt}
-              <details className="text-sm text-slate-500"><summary className="cursor-pointer">Hint</summary>{x.hint}</details>
-            </li>
-          ))}
-        </ol>
-      </Section>
+        <Section title="Practice exercises" icon="✍️">
+          <ol className="lesson-exercises">
+            {c.exercises.map((x, i) => (
+              <li key={x.prompt}><span className="exercise-number">{String(i + 1).padStart(2, "0")}</span><div><p>{x.prompt}</p><details><summary>💡 Show hint</summary><p>{x.hint}</p></details></div></li>
+            ))}
+          </ol>
+        </Section>
 
-      <Section title="Common mistakes">
-        <ul className="list-disc space-y-1 pl-5">{c.common_mistakes.map((m) => <li key={m}>{m}</li>)}</ul>
-      </Section>
+        <Section title="Common mistakes" icon="⚠️">
+          <ul className="lesson-mistakes">{c.common_mistakes.map(m => <li key={m}>{m}</li>)}</ul>
+        </Section>
 
-      <Section title="Interview questions">
-        {c.interview_questions.map((q) => (
-          <details key={q.q}><summary className="cursor-pointer font-medium">{q.q}</summary>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{q.a}</p></details>
-        ))}
-      </Section>
+        <Section title="Interview questions" icon="🎤">
+          <div className="lesson-interviews">
+            {c.interview_questions.map((q, i) => (
+              <details key={q.q}><summary><span>Q{i + 1}</span>{q.q}</summary><p>{q.a}</p></details>
+            ))}
+          </div>
+        </Section>
 
-      <Section title="Real-world use"><p>{c.real_world}</p></Section>
+        <Section title="Real-world use" icon="🌍"><p className="lesson-explanation">{c.real_world}</p></Section>
+      </div>
 
-      <button className="btn" onClick={complete} disabled={busy}>
-        {lesson.completed ? "Next" : busy ? "Saving…" : "Mark complete & continue"}
-      </button>
+      <footer className="lesson-finish">
+        <div><strong>{lesson.completed ? "Ready for the next step?" : "Lesson complete?"}</strong><p>Keep your learning momentum going. Every concept counts!</p></div>
+        <button className="action-button" onClick={complete} disabled={busy}>{busy ? "Saving progress..." : lesson.completed ? "Continue →" : "Mark complete & continue →"}</button>
+      </footer>
     </article>
   );
 }
