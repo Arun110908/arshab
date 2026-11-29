@@ -51,10 +51,11 @@ def submit_quiz(slug: str, body: Submission, db: Session = Depends(get_db),
     if not quiz:
         raise HTTPException(404, "Quiz not found")
     questions = quiz["questions"]
-    valid_ids = {q["id"] for q in questions}
+    options_by_id = {q["id"]: q["options"] for q in questions}
+    valid_ids = set(options_by_id)
     if set(body.answers) != valid_ids or any(
-        not isinstance(v, int) or v < 0 or v >= len(questions[i]["options"])
-        for i,v in body.answers.items()
+        not isinstance(v, int) or v < 0 or v >= len(options_by_id[qid])
+        for qid, v in body.answers.items()
     ):
         raise HTTPException(422, "Submit one valid option for every question")
     score = sum(body.answers[q["id"]] == q["answer"] for q in questions)
