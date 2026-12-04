@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, post } from "../lib/api";
+import { updateArshaContext, clearArshaContext } from "../lib/arshaContext";
 
 type Quiz = {
   slug: string;
@@ -14,6 +15,9 @@ type Question = {
   id: number;
   question: string;
   options: string[];
+  topic?: string;
+  difficulty?: string;
+  type?: string;
 };
 
 type QuizData = {
@@ -51,6 +55,8 @@ type HistoryItem = {
   set_number: number;
   difficulty: string;
   completed_at: string;
+  recommended_difficulty?: string | null;
+  question_count?: number;
 };
 
 export default function Quizzes() {
@@ -62,6 +68,10 @@ export default function Quizzes() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [engineLanguage, setEngineLanguage] = useState("python");
+  const [engineCount, setEngineCount] = useState(5);
+  const [engineDifficulty, setEngineDifficulty] = useState("mixed");
+  const [engineMode, setEngineMode] = useState(false);
 
   async function refresh() {
     try {
@@ -77,6 +87,55 @@ export default function Quizzes() {
     void refresh();
   }, []);
 
+  useEffect(() => {
+    return () => clearArshaContext();
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      clearArshaContext();
+      return;
+    }
+
+    updateArshaContext({
+      page: "quiz",
+      quiz_title: active.title,
+      quiz_slug: active.slug,
+      set_number: active.set_number,
+      total_sets: active.total_sets,
+      difficulty: active.difficulty,
+      questions: active.questions.map((question) => ({
+        id: question.id,
+        question: question.question,
+        options: question.options,
+        selected_option: answers[question.id] ?? null,
+        selected_answer: answers[question.id] !== undefined
+          ? question.options[answers[question.id]]
+          : null
+      })),
+      submitted: Boolean(result),
+      result: result ? {
+        score: result.score,
+        total: result.total,
+        percent: result.percent,
+        recommended_difficulty: result.recommended_difficulty,
+        feedback: result.feedback,
+        answers: result.results.map((item) => {
+          const question = active.questions.find((q) => q.id === item.id);
+          return {
+            question: question?.question,
+            selected_answer: question && answers[item.id] !== undefined
+              ? question.options[answers[item.id]]
+              : null,
+            correct_answer: question?.options[item.correct_option],
+            correct: item.correct,
+            explanation: item.explanation
+          };
+        })
+      } : null
+    });
+  }, [active, answers, result]);
+
   async function loadHistory(slug: string) {
     try {
       const data = await api<HistoryItem[]>(`/api/quizzes/history/${slug}`);
@@ -86,7 +145,36 @@ export default function Quizzes() {
     }
   }
 
+  async function startEngine(language = engineLanguage) {
+    setLoading(true);
+    setError("");
+    setNotice("");
+    setResult(null);
+    setAnswers({});
+    setEngineMode(true);
+    try {
+      const data = await api<any>(
+        `/api/quizzes/engine/${language}?count=${engineCount}${engineDifficulty !== "mixed" ? `&difficulty=${engineDifficulty}` : ""}`
+      );
+      setActive({
+        slug: `${language}-engine`,
+        title: data.title,
+        set_number: 1,
+        total_sets: 1,
+        difficulty: data.difficulty,
+        questions: data.questions
+      });
+      await loadHistory(`${language}-engine`);
+    } catch (e) {
+      setError((e as Error).message || "Could not load coding challenge.");
+      setEngineMode(false);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function start(slug: string, setNumber = 1) {
+    setEngineMode(false);
     setLoading(true);
     setError("");
     setNotice("");
@@ -114,13 +202,15 @@ export default function Quizzes() {
     setLoading(true);
     setError("");
     try {
-      const data = await post<Result>(
-        `/api/quizzes/${active.slug}/submit`,
-        {
-          answers,
-          set_number: active.set_number
-        }
-      );
+      const data = engineMode
+        ? await post<Result>(`/api/quizzes/engine/${active.slug.replace("-engine", "")}/submit`, {
+            question_ids: active.questions.map(q => q.id),
+            answers
+          })
+        : await post<Result>(`/api/quizzes/${active.slug}/submit`, {
+            answers,
+            set_number: active.set_number
+          });
       setResult(data);
       await refresh();
       await loadHistory(active.slug);
@@ -170,6 +260,41 @@ export default function Quizzes() {
       )}
 
       {!active && (
+        <>
+        <section className="card space-y-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-indigo-600">New · Randomized practice</p>
+            <h2 className="mt-1 text-xl font-bold">Coding Challenge Arena</h2>
+            <p className="mt-1 text-sm text-slate-500">Fresh questions from programming, output prediction, debugging and concepts.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {["python", "javascript", "java"].map(language => (
+              <button key={language} onClick={() => setEngineLanguage(language)}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold capitalize ${engineLanguage === language ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 dark:border-slate-700"}`}>
+                {language}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-sm font-medium">Questions</label>
+            <select value={engineCount} onChange={e => setEngineCount(Number(e.target.value))}
+              className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700">
+              {[5, 8, 10].map(n => <option key={n} value={n}>{n} questions</option>)}
+            </select>
+            <label className="text-sm font-medium" htmlFor="engine-difficulty">Level</label>
+            <select id="engine-difficulty" value={engineDifficulty} onChange={e => setEngineDifficulty(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700">
+              <option value="mixed">Mixed</option>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+            <button disabled={loading} onClick={() => void startEngine()}
+              className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+              {loading ? "Loading..." : "Start Random Challenge →"}
+            </button>
+          </div>
+        </section>
         <div className="grid gap-4 sm:grid-cols-2">
           {quizzes.map((quiz) => (
             <article key={quiz.slug} className="card quiz-card space-y-3">
@@ -196,6 +321,7 @@ export default function Quizzes() {
             <p className="text-sm text-slate-500">Loading available quizzes...</p>
           )}
         </div>
+        </>
       )}
 
       {active && (
@@ -204,7 +330,7 @@ export default function Quizzes() {
             <div>
               <h2 className="text-xl font-bold">{active.title}</h2>
               <p className="mt-1 text-sm text-slate-500">
-                Set {active.set_number} of {active.total_sets} · {active.difficulty} level
+                {engineMode ? `${active.questions.length} questions · ${active.difficulty} level` : `Set ${active.set_number} of ${active.total_sets} · ${active.difficulty} level`}
               </p>
             </div>
             <button
@@ -219,7 +345,7 @@ export default function Quizzes() {
           <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
             <div
               className="h-full rounded-full bg-indigo-600 transition-all"
-              style={{ width: `${(active.set_number / active.total_sets) * 100}%` }}
+              style={{ width: `${engineMode ? (Object.keys(answers).length / active.questions.length) * 100 : (active.set_number / Math.max(active.total_sets, 1)) * 100}%` }}
             />
           </div>
 
@@ -281,7 +407,7 @@ export default function Quizzes() {
             <div className="space-y-5">
               <div className="rounded-xl bg-indigo-50 p-5 text-center dark:bg-indigo-950">
                 <div className="text-sm text-slate-600 dark:text-slate-300">
-                  Set {result.set_number} result
+                  {engineMode ? "Challenge result" : `Set ${result.set_number} result`}
                 </div>
                 <div className="text-4xl font-bold text-indigo-600">
                   {result.percent}%
@@ -298,7 +424,7 @@ export default function Quizzes() {
                   Your next recommended level: {result.recommended_difficulty}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  This version uses three prepared question sets. Performance is recorded to guide future adaptive recommendations.
+                  {engineMode ? "Your coding challenge attempt is saved. Start another round to practise a fresh selection." : "Performance is recorded to guide future adaptive recommendations."}
                 </p>
               </div>
 
@@ -351,7 +477,7 @@ export default function Quizzes() {
                     className="flex flex-wrap justify-between gap-2 text-sm"
                   >
                     <span>
-                      Set {item.set_number} · {item.difficulty}
+                      {engineMode ? `${item.question_count ?? item.total} questions · ${item.difficulty}` : `Set ${item.set_number} · ${item.difficulty}`}
                     </span>
                     <span className="font-semibold">
                       {item.score}/{item.total} ({item.percent}%)

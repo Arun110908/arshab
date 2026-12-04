@@ -1,3 +1,4 @@
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -229,7 +230,8 @@ def quiz_history(
     db: Session = Depends(get_db),
     user: User = Depends(current_user)
 ):
-    if slug not in BANK:
+    is_engine = slug.endswith("-engine") and slug[:-7] in QUESTION_BANK
+    if slug not in BANK and not is_engine:
         raise HTTPException(404, "Quiz not found")
 
     rows = db.scalars(
@@ -244,13 +246,173 @@ def quiz_history(
     history = []
     for row in rows:
         metadata = row.answers.get("__meta__", {}) if isinstance(row.answers, dict) else {}
+        levels = metadata.get("difficulty", "Previous attempt")
+        if isinstance(levels, list):
+            levels = "Mixed" if len(set(levels)) > 1 else (levels[0] if levels else "Mixed")
         history.append({
             "id": row.id,
             "score": row.score,
             "total": row.total,
             "percent": round(row.score * 100 / row.total) if row.total else 0,
             "set_number": metadata.get("set_number", 1),
-            "difficulty": metadata.get("difficulty", "Previous attempt"),
+            "difficulty": levels,
+            "recommended_difficulty": metadata.get("recommended_difficulty"),
+            "question_count": len(metadata.get("question_ids", [])) or row.total,
             "completed_at": row.completed_at
         })
     return history
+
+
+# New randomized quiz engine. Legacy endpoints above remain unchanged.
+from ..quiz_engine import QUESTION_BANK, select_questions, recommended_difficulty
+
+
+class EngineSubmission(BaseModel):
+    question_ids: list[int]
+    answers: dict[int, int]
+
+
+@router.get("/engine/{language}")
+def start_engine_quiz(
+    language: str,
+    count: int = 5,
+    difficulty: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    key = language.lower()
+    if key not in QUESTION_BANK:
+        raise HTTPException(404, "Quiz language not found")
+
+    if count < 1 or count > 20:
+        raise HTTPException(422, "Question count must be between 1 and 20.")
+
+    attempts = db.scalars(
+        select(QuizAttempt)
+        .where(
+            QuizAttempt.user_id == user.id,
+            QuizAttempt.quiz_slug == f"{key}-engine",
+        )
+        .order_by(QuizAttempt.completed_at.desc())
+        .limit(3)
+    ).all()
+
+    recent_ids = []
+    for attempt in attempts:
+        meta = attempt.answers.get("__meta__", {})
+        recent_ids.extend(meta.get("question_ids", []))
+
+    try:
+        questions = select_questions(
+            key, count=count, difficulty=difficulty, exclude_ids=recent_ids
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+    return {
+        "language": key,
+        "title": f"{key.title()} Coding Challenge",
+        "difficulty": difficulty or "Mixed",
+        "total": len(questions),
+        "questions": [
+            {
+                "id": q["id"],
+                "topic": q["topic"],
+                "difficulty": q["difficulty"],
+                "type": q["type"],
+                "question": q["question"],
+                "options": q["options"],
+            }
+            for q in questions
+        ],
+    }
+
+
+@router.post("/engine/{language}/submit")
+def submit_engine_quiz(
+    language: str,
+    body: EngineSubmission,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    key = language.lower()
+    if key not in QUESTION_BANK:
+        raise HTTPException(404, "Quiz language not found")
+
+    if not body.question_ids or len(body.question_ids) > 20:
+        raise HTTPException(422, "Invalid question list.")
+
+    if len(set(body.question_ids)) != len(body.question_ids):
+        raise HTTPException(422, "Duplicate question IDs are not allowed.")
+
+    bank = {q["id"]: q for q in QUESTION_BANK[key]}
+    if any(qid not in bank for qid in body.question_ids):
+        raise HTTPException(422, "Unknown question ID.")
+
+    if set(body.answers) != set(body.question_ids):
+        raise HTTPException(422, "Answer every question before submitting.")
+
+    for qid, answer in body.answers.items():
+        if (
+            not isinstance(answer, int)
+            or isinstance(answer, bool)
+            or answer < 0
+            or answer >= len(bank[qid]["options"])
+        ):
+            raise HTTPException(422, "Invalid answer option.")
+
+    questions = [bank[qid] for qid in body.question_ids]
+    score = sum(body.answers[q["id"]] == q["answer"] for q in questions)
+    total = len(questions)
+    percent = round(score * 100 / total)
+    recommendation = recommended_difficulty(percent)
+
+    metadata = {
+        "question_ids": body.question_ids,
+        "topics": [q["topic"] for q in questions],
+        "difficulty": [q["difficulty"] for q in questions],
+        "question_types": [q["type"] for q in questions],
+        "recommended_difficulty": recommendation,
+        "percent": percent,
+    }
+
+    attempt = QuizAttempt(
+        user_id=user.id,
+        quiz_slug=f"{key}-engine",
+        score=score,
+        total=total,
+        answers={
+            "__meta__": metadata,
+            **{str(k): v for k, v in body.answers.items()},
+        },
+    )
+    db.add(attempt)
+    db.add(LearningEvent(user_id=user.id, kind="quiz_attempt", seconds=0))
+    db.commit()
+    db.refresh(attempt)
+
+    return {
+        "attempt_id": attempt.id,
+        "score": score,
+        "total": total,
+        "percent": percent,
+        "set_number": 1,
+        "difficulty": metadata["difficulty"],
+        "recommended_difficulty": recommendation,
+        "next_set": None,
+        "feedback": (
+            "Excellent work!" if percent >= 80
+            else "Good progress. Review the explanations." if percent >= 50
+            else "Keep practising and review each explanation."
+        ),
+        "results": [
+            {
+                "id": q["id"],
+                "topic": q["topic"],
+                "correct": body.answers[q["id"]] == q["answer"],
+                "correct_option": q["answer"],
+                "explanation": q["explanation"],
+            }
+            for q in questions
+        ],
+    }
