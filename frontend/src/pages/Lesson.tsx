@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, LessonDetail, post } from "../lib/api";
+import { updateArshaContext, clearArshaContext } from "../lib/arshaContext";
 
 function Code({ code }: { code: string }) {
   return <pre className="lesson-code"><code>{code}</code></pre>;
@@ -17,6 +18,31 @@ export default function Lesson() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const startedAt = useRef(Date.now());
+
+  useEffect(() => {
+    if (!lesson) {
+      clearArshaContext();
+      return;
+    }
+
+    const c = lesson.content;
+    updateArshaContext({
+      page: "lesson",
+      lesson_id: lesson.id,
+      lesson_title: lesson.title,
+      topic: lesson.topic_title,
+      completed: lesson.completed,
+      explanation: c.explanation,
+      syntax: c.syntax,
+      examples: c.examples,
+      exercises: c.exercises,
+      common_mistakes: c.common_mistakes,
+      interview_questions: c.interview_questions,
+      real_world: c.real_world
+    });
+
+    return () => clearArshaContext();
+  }, [lesson]);
 
   useEffect(() => {
     setLesson(null);

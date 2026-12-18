@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, post } from "../lib/api";
+import { updateArshaContext, clearArshaContext } from "../lib/arshaContext";
 
 type Task = { id: number; title: string; completed?: boolean };
 type Project = {
@@ -35,6 +36,41 @@ export default function Projects() {
   }
 
   useEffect(() => { void refresh(); }, []);
+
+  useEffect(() => {
+    return () => clearArshaContext();
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      clearArshaContext();
+      return;
+    }
+
+    updateArshaContext({
+      page: "project",
+      project_slug: active.slug,
+      project_title: active.title,
+      level: active.level,
+      technology_stack: active.stack,
+      description: active.description,
+      expected_outcome: active.outcome,
+      prerequisites: active.prerequisites,
+      progress_percent: active.progress,
+      completed_milestones: active.tasks
+        .filter(task => task.completed)
+        .map(task => task.title),
+      pending_milestones: active.tasks
+        .filter(task => !task.completed)
+        .map(task => task.title),
+      milestones: active.tasks.map(task => ({
+        id: task.id,
+        title: task.title,
+        completed: Boolean(task.completed)
+      }))
+    });
+  }, [active]);
+
 
   const filtered = useMemo(() => projects.filter(p => {
     const matchesLevel = level === "All" || p.level === level;

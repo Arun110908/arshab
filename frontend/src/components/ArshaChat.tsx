@@ -1,6 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { post } from "../lib/api";
+import { getArshaContext } from "../lib/arshaContext";
 
 type Message = { role: "user" | "assistant"; text: string };
 type ChatResponse = {
@@ -58,7 +59,8 @@ export default function ArshaChat() {
     try {
       const result = await post<ChatResponse>("/api/chat", {
         message,
-        interaction_id: interactionId
+        interaction_id: interactionId,
+        context: getArshaContext()
       });
       setInteractionId(result.interaction_id || null);
       setMessages(prev => [...prev, {

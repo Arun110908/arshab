@@ -11,8 +11,7 @@ pip install -r requirements.txt
 cp .env.example .env      # set JWT_SECRET; SQLite is used if DATABASE_URL is unset
 uvicorn app.main:app --reload
 ```
-Docs: http://localhost:8000/docs
-
+e
 ## Test
 ```bash
 pytest -q
